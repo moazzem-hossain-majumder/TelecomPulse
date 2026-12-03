@@ -32,6 +32,8 @@ Phase 6 replays verified historical Milan lines through a single-node Apache Kaf
 
 Phase 7 serves an interactive Metabase Open Source dashboard backed by a dedicated PostgreSQL metadata store and a read-only analytics login (`tp_metabase` inheriting `tp_analytics`), with date and grid-square filters verified against direct SQL. [Start Metabase and verify filtered cards against SQL](docs/dashboard.md)
 
+Phase 8 adds GitHub Actions CI (`.github/workflows/ci.yml` for Ruff lint/format, offline fixture unit tests, Compose config, DDL, SCD Type 2, and read-only SQL checks) plus a local monitoring report distinguishing operational freshness from historical interval completeness. [Run CI checks and monitoring alerts](docs/ci-monitoring.md)
+
 ## Screenshots from the verified deployment
 
 **Five linked Airflow DAGs.** Bronze is the scheduled entry point. Its run waits for the four downstream stages to finish.
@@ -55,6 +57,10 @@ Phase 7 serves an interactive Metabase Open Source dashboard backed by a dedicat
 ![Metabase dashboard for 1 November 2013 showing daily summary, 24-hour Milan activity, call intensity, top squares, and 10-minute spikes](docs/screenshots/metabase-dashboard.png)
 
 ![Metabase dashboard filtered to grid square 5161 on 1 November 2013 matching SQL totals and coverage](docs/screenshots/metabase-filtered-5161.png)
+
+**Phase 8 monitoring alert and recovery.** Requesting `2013-11-01..2013-11-02` raises `ALERT` (`completeness_pct=50.0`, `failed_stage=bronze` on `2013-11-02`, exit `2`) even while the latest `2013-11-01` Airflow run succeeded; scoping back to the verified day recovers to `OK` (`completeness_pct=100.0`, exit `0`).
+
+![Monitoring report showing controlled failure alert on missing 2013-11-02 followed by healthy recovery on 2013-11-01](docs/screenshots/monitoring-report.png)
 
 ## Quick start
 

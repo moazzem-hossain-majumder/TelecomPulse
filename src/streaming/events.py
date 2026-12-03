@@ -1,4 +1,5 @@
 """Streaming event envelope creation and schema validation aligned with Silver rules."""
+
 from datetime import date, datetime, time, timedelta, timezone
 import json
 import math

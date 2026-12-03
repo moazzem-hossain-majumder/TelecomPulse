@@ -1,0 +1,96 @@
+name: TelecomPulse CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-and-unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies and ruff
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt ruff==0.17.6
+
+      - name: Run ruff lint
+        run: ruff check src scripts dags tests
+
+      - name: Run ruff format check on CI-managed modules
+        run: ruff format --check src/orchestration src/streaming src/dashboard scripts tests/test_monitoring.py tests/test_dashboard.py tests/test_streaming.py
+
+      - name: Run unit tests on labeled fixtures
+        run: pytest -q
+
+      - name: Validate catalog JSON and DAG syntax
+        run: |
+          python - <<'PY'
+          import ast, json
+          from pathlib import Path
+          catalog = json.loads(Path("config/milan-v1.3.json").read_text(encoding="utf-8"))
+          assert catalog["version"] == "1.3"
+          assert len(catalog["files"]) == 62
+          ast.parse(Path("dags/telecompulse.py").read_text(encoding="utf-8"))
+          print("Validated catalog (62 files) and DAG syntax")
+          PY
+
+  sql-and-compose:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: telecompulse
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_pg_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d telecompulse"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose configuration across all profiles
+        run: |
+          cat > .env <<'EOF'
+          MINIO_ROOT_USER=ci_minio_user
+          MINIO_ROOT_PASSWORD=ci_minio_password_123456
+          TP_PG_ADMIN_PASSWORD=ci_pg_password
+          TP_WAREHOUSE_PASSWORD=ci_warehouse_password
+          TP_METABASE_DB_PASSWORD=ci_metabase_db_password
+          TP_METABASE_WAREHOUSE_PASSWORD=ci_metabase_ro_password
+          TP_METABASE_ADMIN_EMAIL=ci@telecompulse.local
+          TP_METABASE_ADMIN_PASSWORD=ci_metabase_admin_password
+          TP_AIRFLOW_DB_PASSWORD=ci_airflow_db_password
+          TP_AIRFLOW_UI_PASSWORD=ci_airflow_ui_password
+          TP_AIRFLOW_SECRET=ci_airflow_secret_at_least_32_bytes_long
+          EOF
+          docker compose --profile lakehouse --profile warehouse --profile orchestration --profile streaming --profile dashboard config -q
+          rm -f .env
+
+      - name: Verify warehouse DDL, roles, SCD Type 2, and analytical SQL
+        env:
+          PGPASSWORD: ci_pg_password
+          TP_WAREHOUSE_PASSWORD: ci_warehouse_password
+          TP_METABASE_WAREHOUSE_PASSWORD: ci_metabase_ro_password
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+          psql -h 127.0.0.1 -U postgres -d telecompulse -v ON_ERROR_STOP=1 -f infra/postgres/init.sql
+          PGPASSWORD=ci_warehouse_password psql -h 127.0.0.1 -U tp_loader -d telecompulse -v ON_ERROR_STOP=1 -f sql/ddl/warehouse.sql
+          psql -h 127.0.0.1 -U postgres -d telecompulse -v ON_ERROR_STOP=1 -f sql/examples/scd_type_2.sql
+          PGPASSWORD=ci_metabase_ro_password psql -h 127.0.0.1 -U tp_metabase -d telecompulse -v ON_ERROR_STOP=1 -f sql/analytics/network_activity.sql

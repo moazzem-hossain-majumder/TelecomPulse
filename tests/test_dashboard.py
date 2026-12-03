@@ -1,4 +1,5 @@
 """Unit tests for Metabase SQL card rendering and template tags."""
+
 from datetime import date
 
 from src.dashboard.metabase import ATTRIBUTION_TEXT, CARDS, build_template_tags, render_sql_for_psql

@@ -1,4 +1,5 @@
 """Compare replayed Bronze streaming subset against batch Silver Delta and warehouse totals."""
+
 import argparse
 from datetime import date
 import json
@@ -36,23 +37,19 @@ def compare_streaming_to_silver_and_warehouse(day: date, source_md5: str) -> dic
             typed = typed.withColumn(m, col_expr)
 
         # Re-aggregate deduplicated streaming events at the Silver observation grain.
-        stream_silver = (
-            typed.groupBy(*KEY)
-            .agg(*[F.first(m).alias(m) for m in MEASURES])
-        )
+        stream_silver = typed.groupBy(*KEY).agg(*[F.first(m).alias(m) for m in MEASURES])
         silver = read_day(spark, f"{base}/lakehouse/main/silver", day)
         subset_silver = silver.join(stream_silver.select(*KEY).distinct(), KEY, "inner")
 
         joined = stream_silver.alias("st").join(subset_silver.alias("sv"), KEY, "full")
-        mismatches = [
-            F.col("st.cell_id").isNull() | F.col("sv.cell_id").isNull()
-        ]
+        mismatches = [F.col("st.cell_id").isNull() | F.col("sv.cell_id").isNull()]
         for m in MEASURES:
             x, y = F.col("st." + m), F.col("sv." + m)
             tol = F.greatest(F.lit(1e-10), F.greatest(F.abs(x), F.abs(y)) * 1e-9)
             mismatches.append((x.isNull() != y.isNull()) | (F.abs(x - y) > tol))
         from functools import reduce
         from operator import or_
+
         diff_count = joined.where(reduce(or_, mismatches)).count()
         if diff_count != 0:
             raise ValueError(f"streaming subset differed from batch Silver on {diff_count} keys")
@@ -72,7 +69,9 @@ def compare_streaming_to_silver_and_warehouse(day: date, source_md5: str) -> dic
             "silver_mismatches": diff_count,
             "warehouse_fact_rows": wh["fact_rows"],
             "warehouse_observations": wh["observations"],
-            "warehouse_not_doubled": wh["fact_rows"] == gold_receipt["gold_rows"] and wh["observations"] == gold_receipt["silver_rows"],
+            "warehouse_not_doubled": (
+                wh["fact_rows"] == gold_receipt["gold_rows"] and wh["observations"] == gold_receipt["silver_rows"]
+            ),
         }
     finally:
         spark.stop()

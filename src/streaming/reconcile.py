@@ -1,4 +1,5 @@
 """Reconcile Kafka replay Bronze persistence against published events and batch Silver rules."""
+
 import argparse
 from collections import Counter
 from contextlib import closing
@@ -80,9 +81,7 @@ def reconcile_replay(
     redeliveries_rejected = persisted_rejected - len(distinct_rejected)
 
     published_total = (
-        expected_published
-        if expected_published is not None
-        else sum(r["published_total"] for r in published_runs)
+        expected_published if expected_published is not None else sum(r["published_total"] for r in published_runs)
     )
     published_source = sum(r["published_source_events"] for r in published_runs)
     injected_malformed = sum(r["injected_malformed_events"] for r in published_runs)

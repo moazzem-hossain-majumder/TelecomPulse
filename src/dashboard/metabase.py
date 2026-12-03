@@ -1,4 +1,5 @@
 """Provision and verify the TelecomPulse Metabase dashboard against read-only PostgreSQL SQL."""
+
 import argparse
 from dataclasses import dataclass
 from datetime import date
@@ -176,7 +177,8 @@ CARDS: tuple[CardSpec, ...] = (
             "WITH changes AS (\n"
             "    SELECT c.cell_id,\n"
             "           f.event_time_utc,\n"
-            "           to_char(f.event_time_utc AT TIME ZONE 'Europe/Rome', 'YYYY-MM-DD HH24:MI') AS milan_local_time,\n"
+            "           to_char(f.event_time_utc AT TIME ZONE 'Europe/Rome', 'YYYY-MM-DD HH24:MI') "
+            "AS milan_local_time,\n"
             "           f.internet_activity,\n"
             "           f.internet_activity_coverage AS contributing_observations,\n"
             "           lag(f.event_time_utc) OVER w AS prior_time,\n"
@@ -423,7 +425,10 @@ def ensure_cards_and_dashboard(client: MetabaseClient, db_id: int, collection_id
             "size_x": 24,
             "size_y": 2,
             "parameter_mappings": [],
-            "visualization_settings": {"virtual_card": {"name": None, "display": "text", "visualization_settings": {}, "dataset_query": {}}, "text": ATTRIBUTION_TEXT},
+            "visualization_settings": {
+                "virtual_card": {"name": None, "display": "text", "visualization_settings": {}, "dataset_query": {}},
+                "text": ATTRIBUTION_TEXT,
+            },
         }
     ]
     for idx, spec in enumerate(CARDS, start=2):
@@ -531,7 +536,8 @@ def verify_cards(
         for spec in CARDS:
             cid = card_ids[spec.name]
             mb_rows = [_normalize_row(r) for r in _query_metabase_card(client, cid, source_date, cell_id)]
-            sql_rows = [_normalize_row(r) for r in _query_psql_json(render_sql_for_psql(spec.sql, source_date, cell_id))]
+            rendered_sql = render_sql_for_psql(spec.sql, source_date, cell_id)
+            sql_rows = [_normalize_row(r) for r in _query_psql_json(rendered_sql)]
             if mb_rows != sql_rows:
                 raise AssertionError(
                     f"Metabase card {spec.name!r} (date={source_date}, cell_id={cell_id}) "

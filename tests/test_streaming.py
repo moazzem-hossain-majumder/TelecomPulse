@@ -1,4 +1,5 @@
 """Unit tests for Kafka replay envelopes, validation, and reconciliation accounting."""
+
 from datetime import date
 import hashlib
 import json
@@ -16,7 +17,7 @@ MD5 = "658c49f8e3c7910bd3bb2bafbf62cdce"
 def test_envelope_separates_event_and_processing_time():
     env = build_envelope(VALID_LINE, DAY, MD5, 17, produced_at_utc="2026-12-03T10:00:00+00:00")
     assert env["event_id"] == f"{MD5}:17"
-    assert env["event_time_utc"] == "2023-10-31T23:00:00+00:00" or env["event_time_utc"].startswith("2013-10-31T23:00:00")
+    assert env["event_time_utc"] == "2013-10-31T23:00:00+00:00"
     assert env["produced_at_utc"] == "2026-12-03T10:00:00+00:00"
     assert env["cell_id"] == 5161
 

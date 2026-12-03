@@ -36,7 +36,10 @@ def check(spark):
         write_day(next_day, path, later)
         assert read_day(spark, path, day).count() == read_day(spark, path, later).count() == 1
         assert read_day(spark, path, later).first().source_file_id == 7
-    print("PASS Spark validation, duplicate/conflict handling, Gold coverage, migration and partition retry", flush=True)
+    print(
+        "PASS Spark validation, duplicate/conflict handling, Gold coverage, migration and partition retry",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":

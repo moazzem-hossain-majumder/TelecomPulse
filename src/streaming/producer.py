@@ -1,4 +1,5 @@
 """Replay verified historical Milan lines into Kafka at a configurable rate."""
+
 import argparse
 from datetime import date, datetime, timezone
 import hashlib
@@ -129,10 +130,7 @@ def replay_file(
 
 
 def record_published_receipt(minio_client, bucket: str, summary: dict) -> str:
-    key = (
-        f"bronze/streaming/published/date={summary['source_date']}/"
-        f"{summary['source_md5']}/{summary['run_id']}.json"
-    )
+    key = f"bronze/streaming/published/date={summary['source_date']}/{summary['source_md5']}/{summary['run_id']}.json"
     minio_client.put_object(
         Bucket=bucket,
         Key=key,
@@ -151,23 +149,30 @@ def main(argv=None):
     parser.add_argument("--rate", type=float, default=float(os.getenv("TP_REPLAY_RATE", "500")))
     parser.add_argument("--topic", default=os.getenv("TP_KAFKA_TOPIC", "telecompulse.milan.activity"))
     parser.add_argument("--bootstrap", default=os.getenv("TP_KAFKA_BOOTSTRAP", "127.0.0.1:19092"))
-    parser.add_argument("--inject-malformed", type=int, default=0,
-                        help="optional count of malformed envelopes for rejection verification")
+    parser.add_argument(
+        "--inject-malformed",
+        type=int,
+        default=0,
+        help="optional count of malformed envelopes for rejection verification",
+    )
     parser.add_argument("--no-receipt", action="store_true", help="skip writing MinIO published summary")
     args = parser.parse_args(argv)
 
-    logging.basicConfig(level=os.getenv("TELECOMPULSE_LOG_LEVEL", "INFO").upper(),
-                        format="%(levelname)s %(name)s %(message)s")
+    logging.basicConfig(
+        level=os.getenv("TELECOMPULSE_LOG_LEVEL", "INFO").upper(), format="%(levelname)s %(name)s %(message)s"
+    )
     catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
     raw_dir = ROOT / os.getenv("TELECOMPULSE_RAW_DIR", "data/raw")
     source, entry = verify_catalog_file(args.date, raw_dir, catalog)
 
-    producer = Producer({
-        "bootstrap.servers": args.bootstrap,
-        "acks": "all",
-        "enable.idempotence": True,
-        "linger.ms": 5,
-    })
+    producer = Producer(
+        {
+            "bootstrap.servers": args.bootstrap,
+            "acks": "all",
+            "enable.idempotence": True,
+            "linger.ms": 5,
+        }
+    )
     summary = replay_file(
         producer,
         source,

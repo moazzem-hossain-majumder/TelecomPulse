@@ -1,4 +1,5 @@
 """Consume Kafka replay events, persist MinIO Bronze payloads, then commit offsets."""
+
 import argparse
 from datetime import date, datetime, timezone
 import json
@@ -75,10 +76,7 @@ def _commit_and_record(
         "rejected_count": rejected_count,
         "accepted_key": accepted_key,
         "rejected_key": rejected_key,
-        "offsets": [
-            {"topic": tp.topic, "partition": tp.partition, "next_offset": tp.offset}
-            for tp in offsets
-        ],
+        "offsets": [{"topic": tp.topic, "partition": tp.partition, "next_offset": tp.offset} for tp in offsets],
     }
     receipt_key = f"bronze/streaming/offsets/date={day_hint}/{md5_hint}/{group_id}/{run_id}-seq{seq:05d}.json"
     minio_client.put_object(
@@ -193,9 +191,7 @@ def consume_events(
             idle_polls = 0
             total_consumed += 1
             now_utc = datetime.now(timezone.utc).isoformat()
-            ok, record, _reason = validate_envelope(
-                msg.value(), expected_date=expected_date, consumed_at_utc=now_utc
-            )
+            ok, record, _reason = validate_envelope(msg.value(), expected_date=expected_date, consumed_at_utc=now_utc)
             record["kafka_topic"] = msg.topic()
             record["kafka_partition"] = msg.partition()
             record["kafka_offset"] = msg.offset()
@@ -237,22 +233,28 @@ def main(argv=None):
     parser.add_argument("--batch-size", type=int, default=1000)
     parser.add_argument("--idle-seconds", type=float, default=4.0)
     parser.add_argument("--max-messages", type=int)
-    parser.add_argument("--interrupt-after-batches", type=int,
-                        help="persist N batches to MinIO and exit nonzero before committing Kafka offsets")
+    parser.add_argument(
+        "--interrupt-after-batches",
+        type=int,
+        help="persist N batches to MinIO and exit nonzero before committing Kafka offsets",
+    )
     args = parser.parse_args(argv)
 
-    logging.basicConfig(level=os.getenv("TELECOMPULSE_LOG_LEVEL", "INFO").upper(),
-                        format="%(levelname)s %(name)s %(message)s")
+    logging.basicConfig(
+        level=os.getenv("TELECOMPULSE_LOG_LEVEL", "INFO").upper(), format="%(levelname)s %(name)s %(message)s"
+    )
     minio_client = connect_minio()
     bucket = os.getenv("TELECOMPULSE_BUCKET", "telecompulse")
     ensure_bucket(minio_client, bucket)
 
-    consumer = Consumer({
-        "bootstrap.servers": args.bootstrap,
-        "group.id": args.group,
-        "enable.auto.commit": False,
-        "auto.offset.reset": "earliest",
-    })
+    consumer = Consumer(
+        {
+            "bootstrap.servers": args.bootstrap,
+            "group.id": args.group,
+            "enable.auto.commit": False,
+            "auto.offset.reset": "earliest",
+        }
+    )
     try:
         summary = consume_events(
             consumer,
