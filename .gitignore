@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+.env
+.env.*
+!.env.example
+data/raw/
+data/sample/
+data/processed/
+*.log
+sms-call-internet-mi-*.txt
