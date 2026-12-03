@@ -4,8 +4,7 @@ from zoneinfo import ZoneInfo
 
 from pyspark.sql import functions as F
 
-KEY = ["cell_id", "interval_start_ms", "country_code"]
-MEASURES = ["sms_in", "sms_out", "call_in", "call_out", "internet_activity"]
+from src.columns import KEY, MEASURES
 
 
 def classify(lines, day):

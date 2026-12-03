@@ -12,7 +12,7 @@ services:
     volumes:
       - bronze-store:/data
   spark:
-    profiles: ["lakehouse"]
+    profiles: ["lakehouse", "orchestration"]
     build: ./infra/spark
     image: telecompulse/spark:3.5.7-delta3.3.2
     depends_on: [minio]
@@ -27,7 +27,7 @@ services:
       - ./tests:/project/tests:ro
       - lakehouse-locks:/project/locks
   warehouse:
-    profiles: ["warehouse"]
+    profiles: ["warehouse", "orchestration"]
     image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     environment:
       POSTGRES_DB: telecompulse
@@ -60,7 +60,84 @@ services:
     volumes:
       - ./sql:/project/sql:ro
     entrypoint: ["/opt/spark/bin/spark-submit","--master","local[2]","--driver-memory","1200m","/project/src/warehouse/load.py"]
+  airflow-db:
+    profiles: ["orchestration"]
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    environment:
+      POSTGRES_USER: tp_airflow
+      POSTGRES_DB: tp_airflow
+      POSTGRES_PASSWORD: ${TP_AIRFLOW_DB_PASSWORD:-}
+    volumes:
+      - airflow-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tp_airflow -d tp_airflow"]
+      interval: 4s
+      timeout: 3s
+      retries: 20
+  airflow:
+    profiles: ["orchestration"]
+    build:
+      context: ./infra/airflow
+      additional_contexts:
+        spark_runtime: service:spark
+    image: telecompulse/airflow:3.2.2
+    user: "185:0"
+    command: ["bash", "/opt/telecompulse/start.sh"]
+    ports:
+      - "127.0.0.1:${TP_AIRFLOW_PORT:-18080}:8080"
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+      warehouse:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://tp_airflow:${TP_AIRFLOW_DB_PASSWORD:-}@airflow-db/tp_airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__PARALLELISM: "1"
+      AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://localhost:8080/execution/
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/state/passwords.json
+      AIRFLOW__API__WORKERS: "1"
+      AIRFLOW__API__SECRET_KEY: ${TP_AIRFLOW_SECRET:-}
+      AIRFLOW__API_AUTH__JWT_SECRET: ${TP_AIRFLOW_SECRET:-}
+      AIRFLOW__DAG_PROCESSOR__PARSING_PROCESSES: "1"
+      AIRFLOW__DAG_PROCESSOR__MIN_FILE_PROCESS_INTERVAL: "60"
+      AIRFLOW__SCHEDULER__SCHEDULER_HEARTBEAT_SEC: "2"
+      TP_AIRFLOW_UI_PASSWORD: ${TP_AIRFLOW_UI_PASSWORD:-}
+      TP_AIRFLOW_START: ${TP_AIRFLOW_START:-2013-11-01}
+      TP_AIRFLOW_END: ${TP_AIRFLOW_END:-2013-11-01}
+      PYTHONPATH: /project
+      TELECOMPULSE_BUCKET: ${TELECOMPULSE_BUCKET:-telecompulse}
+      TELECOMPULSE_S3_ENDPOINT: http://minio:9000
+      TELECOMPULSE_SCRATCH_DIR: /tmp/tp-scratch
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?configure .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?configure .env}
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:?configure .env}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?configure .env}
+      SPARK_LOCAL_IP: 127.0.0.1
+      PGHOST: warehouse
+      PGDATABASE: telecompulse
+      PGUSER: tp_loader
+      PGPASSWORD: ${TP_WAREHOUSE_PASSWORD:-}
+    volumes:
+      - ./dags:/opt/airflow/dags:ro
+      - ./src:/project/src:ro
+      - ./sql:/project/sql:ro
+      - ./config:/project/config:ro
+      - type: bind
+        source: ${TELECOMPULSE_RAW_DIR:-./data/raw}
+        target: /project/data/raw
+        read_only: true
+      - lakehouse-locks:/project/locks
+      - airflow-logs:/opt/airflow/logs
+      - airflow-state:/opt/airflow/state
 volumes:
   bronze-store:
   lakehouse-locks:
   warehouse-store:
+  airflow-db:
+  airflow-state:
+  airflow-logs:
