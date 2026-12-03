@@ -28,6 +28,8 @@ Phase 4 loads completed Gold dates into a PostgreSQL star schema. The verified M
 
 Phase 5 runs the batch pipeline through five linked Airflow DAGs. The entry DAG validates a historical source date, waits for Bronze, Silver, Gold and warehouse checks, and finishes after the quality DAG compares live facts with Gold. [Start Airflow, inspect task logs and backfill a date](docs/orchestration.md)
 
+Phase 6 replays verified historical Milan lines through a single-node Apache Kafka 3.8.0 KRaft broker (`telecompulse.milan.activity`), separates event time from processing time, persists accepted and rejected payloads to MinIO Bronze before synchronous offset commits, and reconciles redeliveries against batch Silver and PostgreSQL. [Replay records through Kafka and verify at-least-once recovery](docs/streaming.md)
+
 ## Screenshots from the verified deployment
 
 **Five linked Airflow DAGs.** Bronze is the scheduled entry point. Its run waits for the four downstream stages to finish.
@@ -41,6 +43,10 @@ Phase 5 runs the batch pipeline through five linked Airflow DAGs. The entry DAG 
 **The final quality check.** The task log reports the live fact count, underlying observations, activity totals and non-null coverage used in reconciliation.
 
 ![Successful reconcile_live_facts task showing PostgreSQL counts and activity measures](docs/screenshots/warehouse-reconciliation.png)
+
+**Phase 6 Kafka replay and restart reconciliation.** Replaying 5,000 real lines from 1 November 2013 plus 3 malformed payloads and interrupting before offset commit produced 6,000 persisted accepted rows (5,000 distinct events + 1,000 redeliveries) and 3 rejected events, matching batch Silver with 0 mismatches and leaving warehouse totals unchanged.
+
+![Terminal summary showing Kafka replay, interrupt before commit, restart redeliveries, and Silver/warehouse reconciliation](docs/screenshots/streaming-replay.png)
 
 ## Quick start
 
