@@ -2,6 +2,8 @@
 
 TelecomPulse follows historical mobile activity in Milan from original daily files to a planned local analytical warehouse. Phase 1 provides a Python inspector. It checks a downloaded file against Harvard's published catalog and extracts a reproducible prefix for learning. The lakehouse, streaming path and dashboard are later milestones. [Architecture and roadmap](docs/phase-0.md)
 
+Phase 2 adds a Python batch loader and a local MinIO service. The loader checks each complete source file, stores its original bytes, and publishes a JSON manifest with validation and duplicate counts. A date range can resume from its completed files. [Run and inspect Bronze ingestion](docs/batch-ingestion.md)
+
 ## Quick start on this Windows machine
 
 Open PowerShell in the repository directory. A Python 3.12 virtual environment and local configuration already exist here. The following commands were tested from this directory.

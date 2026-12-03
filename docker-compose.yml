@@ -1,0 +1,15 @@
+name: telecompulse
+services:
+  minio:
+    build: ./infra/minio
+    image: telecompulse/minio:2025-10-15
+    command: ["server", "/data", "--address", ":9000"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?configure .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?configure .env}
+    ports:
+      - "127.0.0.1:${TELECOMPULSE_MINIO_PORT:-19000}:9000"
+    volumes:
+      - bronze-store:/data
+volumes:
+  bronze-store:
