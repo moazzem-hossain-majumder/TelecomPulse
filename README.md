@@ -30,6 +30,8 @@ Phase 5 runs the batch pipeline through five linked Airflow DAGs. The entry DAG 
 
 Phase 6 replays verified historical Milan lines through a single-node Apache Kafka 3.8.0 KRaft broker (`telecompulse.milan.activity`), separates event time from processing time, persists accepted and rejected payloads to MinIO Bronze before synchronous offset commits, and reconciles redeliveries against batch Silver and PostgreSQL. [Replay records through Kafka and verify at-least-once recovery](docs/streaming.md)
 
+Phase 7 serves an interactive Metabase Open Source dashboard backed by a dedicated PostgreSQL metadata store and a read-only analytics login (`tp_metabase` inheriting `tp_analytics`), with date and grid-square filters verified against direct SQL. [Start Metabase and verify filtered cards against SQL](docs/dashboard.md)
+
 ## Screenshots from the verified deployment
 
 **Five linked Airflow DAGs.** Bronze is the scheduled entry point. Its run waits for the four downstream stages to finish.
@@ -47,6 +49,12 @@ Phase 6 replays verified historical Milan lines through a single-node Apache Kaf
 **Phase 6 Kafka replay and restart reconciliation.** Replaying 5,000 real lines from 1 November 2013 plus 3 malformed payloads and interrupting before offset commit produced 6,000 persisted accepted rows (5,000 distinct events + 1,000 redeliveries) and 3 rejected events, matching batch Silver with 0 mismatches and leaving warehouse totals unchanged.
 
 ![Terminal summary showing Kafka replay, interrupt before commit, restart redeliveries, and Silver/warehouse reconciliation](docs/screenshots/streaming-replay.png)
+
+**Phase 7 Metabase analytical dashboard.** The full-day view for 1 November 2013 and the filtered `cell_id = 5161` view match direct read-only SQL queries, pairing proportional activity totals with contributing observation counts.
+
+![Metabase dashboard for 1 November 2013 showing daily summary, 24-hour Milan activity, call intensity, top squares, and 10-minute spikes](docs/screenshots/metabase-dashboard.png)
+
+![Metabase dashboard filtered to grid square 5161 on 1 November 2013 matching SQL totals and coverage](docs/screenshots/metabase-filtered-5161.png)
 
 ## Quick start
 
