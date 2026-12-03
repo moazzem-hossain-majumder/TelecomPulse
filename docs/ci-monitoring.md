@@ -9,6 +9,8 @@ The workflow at [ci.yml](../.github/workflows/ci.yml) runs two jobs on every pus
 1. **`lint-and-unit-tests`** installs `requirements.txt` and `ruff==0.17.6`, checks lint (`ruff check src scripts dags tests`) and formatting, executes `pytest -q` against small labeled fixtures (no Harvard raw download required), and verifies `config/milan-v1.3.json` and `dags/telecompulse.py` syntax.
 2. **`sql-and-compose`** validates `docker compose` across all five profiles (`lakehouse`, `warehouse`, `orchestration`, `streaming`, `dashboard`) with dummy CI variables, then spins up `postgres:16` to execute `infra/postgres/init.sql`, `sql/ddl/warehouse.sql`, `sql/examples/scd_type_2.sql`, and `sql/analytics/network_activity.sql` as the read-only `tp_metabase` role.
 
+Verified GitHub Actions run: [TelecomPulse CI run 47088693464](https://github.com/moazzem-hossain-majumder/TelecomPulse/actions/runs/47088693464) (`lint-and-unit-tests`: `success`, `sql-and-compose`: `success`).
+
 ## Local monitoring and alerting
 
 `src/orchestration/monitor.py` (exposed through `scripts/airflow_run.py report`) inspects each requested date across Bronze, Silver, Gold, and live PostgreSQL reconciliation while separately checking Airflow run state and `warehouse.load_receipt.loaded_at` operational freshness:

@@ -1,111 +1,142 @@
 # TelecomPulse — End-to-End Telecom Data Lakehouse
 
-TelecomPulse turns historical mobile activity in Milan into a local PostgreSQL warehouse. It answers questions about which grid squares recorded the most activity and when activity rose between consecutive ten-minute intervals. The batch pipeline through Phase 5 is implemented. **Start the remaining work with Phase 6, Kafka replay.** [Continuation handoff](antigravity.md)
+TelecomPulse turns historical mobile activity in Milan into an audited Lakehouse and PostgreSQL star-schema warehouse, paired with Kafka at-least-once replay, Apache Airflow orchestration, a Metabase Open Source dashboard, GitHub Actions CI, and freshness-vs-completeness monitoring.
 
 ## One verified day in Milan
 
-On **1 November 2013**, 4,842,625 source observations produced **1,439,982 warehouse facts** across 10,000 grid squares. Square **5161** ranked first for internet activity, with approximately **237,230.39 activity units** from 1,313 contributing observations. Capacity or congestion analysis would also require engineering measurements absent from this dataset. [Analytical SQL](sql/analytics/network_activity.sql) · [Verified results and star schema](docs/warehouse.md)
+On **1 November 2013**, **4,842,625** source observations produced **1,439,982 warehouse facts** across **10,000** grid squares. Square **5161** ranked first for internet activity, with **237,230.39** proportional activity units from **1,313** contributing observations (`2,307` total observations across `144` intervals). The largest adjacent ten-minute internet increase occurred in square **4344** at `18:40` Milan time (`+1,231.26` units, `2` contributing observations). Capacity or congestion analysis would require tower and engineering measurements absent from this dataset. [Analytical SQL](sql/analytics/network_activity.sql) · [Verified warehouse and star schema](docs/warehouse.md)
 
 ```mermaid
 flowchart LR
     F[Harvard daily text file] --> B[Python to MinIO Bronze]
+    F --> P[Rate-limited Kafka producer]
+    P --> K[Kafka 3.8.0 KRaft] --> C[Manual-commit consumer to Bronze]
     B --> S[PySpark to Silver Delta]
     S --> G[Gold Delta aggregates]
     G --> W[PostgreSQL star schema]
-    W --> Q[Live reconciliation against Gold]
-    A[Airflow daily DAG] -. schedules .-> B
+    W --> Q[Live reconciliation & monitoring]
+    W --> M[Metabase read-only dashboard]
+    A[Airflow 5-DAG chain] -. schedules .-> B
+    C -. reconciles subset .-> S
 ```
 
-Silver keeps one observation per square, interval and telephone country code. Gold sums across country codes while retaining a coverage count for each measure. That lets an analyst distinguish a measured zero from an interval with no reported value.
+Silver retains one observation per `(cell_id, interval_start_ms, country_code)`. Gold sums across country codes while preserving non-null coverage counts per measure so analysts distinguish a measured zero from an unreported interval.
 
-## Implementation guides
+## Implementation guides (Phases 1–9)
 
-Phase 2 adds a Python batch loader and a local MinIO service. The loader checks each complete source file, stores its original bytes, and publishes a JSON manifest with validation and duplicate counts. A date range can resume from its completed files. [Run and inspect Bronze ingestion](docs/batch-ingestion.md)
+1. **Foundations** — Environment setup, MD5 catalog verification, binary-safe TSV inspection, and bounded prefix sampling. [Setup and parser walkthrough](docs/foundations.md)
+2. **Batch Bronze** — Idempotent MinIO uploader with conditional S3 PUTs, SQLite-backed exact duplicate accounting, and JSON manifests. [Bronze ingestion guide](docs/batch-ingestion.md)
+3. **Lakehouse** — PySpark + Delta 3.3.2 date-partitioned Silver, conflict quarantine, Gold aggregation with coverage, additive schema migration, and independent rebuild comparison. [Lakehouse guide](docs/lakehouse.md)
+4. **Warehouse** — PostgreSQL 16 star schema (`dim_cell`, `dim_date`, `dim_time`, `fact_network_activity`, `load_receipt`), COPY staging, idempotent upserts, SCD Type 2 teaching example, and live reconciliation. [Warehouse guide](docs/warehouse.md)
+5. **Orchestration** — Five linked Airflow 3.2.2 DAGs (`tp_bronze` → `tp_silver` → `tp_gold` → `tp_warehouse` → `tp_quality`) with deferrable triggers, controlled missing-file failure, retry, and backfill pass isolation. [Orchestration guide](docs/orchestration.md)
+6. **Streaming** — Rate-limited Kafka KRaft replay separating `event_time_utc` from `produced_at_utc`/`consumed_at_utc`, MinIO Bronze persistence before synchronous offset commits, crash-before-commit redelivery recovery, and Silver/warehouse cross-checks. [Streaming guide](docs/streaming.md)
+7. **Dashboard** — Metabase Open Source (`v0.65.8`) connected via read-only login `tp_metabase` (`ROLE tp_analytics`), with Date and Grid Square filters verified row-for-row against PostgreSQL SQL. [Dashboard guide](docs/dashboard.md)
+8. **CI & Monitoring** — GitHub Actions (`ruff`, offline `pytest`, Compose config across all profiles, PostgreSQL DDL/SCD2/SQL checks) and local monitoring distinguishing operational freshness from historical interval completeness. [CI and monitoring guide](docs/ci-monitoring.md)
+9. **Clean Reproduction** — Fresh-volume Compose reproduction, pinned runtime inventory, multi-date extension instructions, learning notes, licensing, and limits. [Reproduction guide](docs/reproduction.md)
 
-Phase 3 transforms Bronze files with PySpark and stores date-partitioned Delta tables in MinIO. On 1 November 2013, 4,842,625 Silver observations produced 1,439,982 Gold rows, each describing one Milan square in a ten-minute interval. Gold preserves the number of observations contributing to each activity measure. [Run, rebuild and verify the lakehouse](docs/lakehouse.md)
+## Verified deployment evidence
 
-Phase 4 loads completed Gold dates into a PostgreSQL star schema. The verified Milan day contains 1,439,982 facts across 10,000 squares. A repeat load skipped the completed date, and a forced refresh reconciled the same data without creating new fact row versions. [Warehouse setup, schema and SQL exercises](docs/warehouse.md)
-
-Phase 5 runs the batch pipeline through five linked Airflow DAGs. The entry DAG validates a historical source date, waits for Bronze, Silver, Gold and warehouse checks, and finishes after the quality DAG compares live facts with Gold. [Start Airflow, inspect task logs and backfill a date](docs/orchestration.md)
-
-Phase 6 replays verified historical Milan lines through a single-node Apache Kafka 3.8.0 KRaft broker (`telecompulse.milan.activity`), separates event time from processing time, persists accepted and rejected payloads to MinIO Bronze before synchronous offset commits, and reconciles redeliveries against batch Silver and PostgreSQL. [Replay records through Kafka and verify at-least-once recovery](docs/streaming.md)
-
-Phase 7 serves an interactive Metabase Open Source dashboard backed by a dedicated PostgreSQL metadata store and a read-only analytics login (`tp_metabase` inheriting `tp_analytics`), with date and grid-square filters verified against direct SQL. [Start Metabase and verify filtered cards against SQL](docs/dashboard.md)
-
-Phase 8 adds GitHub Actions CI (`.github/workflows/ci.yml` for Ruff lint/format, offline fixture unit tests, Compose config, DDL, SCD Type 2, and read-only SQL checks) plus a local monitoring report distinguishing operational freshness from historical interval completeness. [Run CI checks and monitoring alerts](docs/ci-monitoring.md)
-
-## Screenshots from the verified deployment
-
-**Five linked Airflow DAGs.** Bronze is the scheduled entry point. Its run waits for the four downstream stages to finish.
+**Five linked Airflow DAGs, failure recovery, and live reconciliation.**
 
 ![Airflow listing the five TelecomPulse DAGs](docs/screenshots/airflow-dags.png)
 
-**Failure and recovery.** The failed manual run requested the missing 2 November file. The successful backfill processed the available 1 November interval. Airflow retained the scheduled run identifier when it reprocessed that interval.
-
 ![Bronze history showing a successful manual run, a failed manual run and a successful backfill](docs/screenshots/bronze-runs.png)
-
-**The final quality check.** The task log reports the live fact count, underlying observations, activity totals and non-null coverage used in reconciliation.
 
 ![Successful reconcile_live_facts task showing PostgreSQL counts and activity measures](docs/screenshots/warehouse-reconciliation.png)
 
-**Phase 6 Kafka replay and restart reconciliation.** Replaying 5,000 real lines from 1 November 2013 plus 3 malformed payloads and interrupting before offset commit produced 6,000 persisted accepted rows (5,000 distinct events + 1,000 redeliveries) and 3 rejected events, matching batch Silver with 0 mismatches and leaving warehouse totals unchanged.
+**Phase 6 Kafka replay and restart reconciliation.** Replaying 5,000 real lines from 1 November 2013 plus 3 malformed payloads and interrupting before offset commit produced 6,000 persisted accepted rows (5,000 distinct events + 1,000 redeliveries) and 3 rejected events, matching batch Silver with 0 mismatches and leaving warehouse totals unchanged (`1,439,982` facts, `4,842,625` observations).
 
 ![Terminal summary showing Kafka replay, interrupt before commit, restart redeliveries, and Silver/warehouse reconciliation](docs/screenshots/streaming-replay.png)
 
-**Phase 7 Metabase analytical dashboard.** The full-day view for 1 November 2013 and the filtered `cell_id = 5161` view match direct read-only SQL queries, pairing proportional activity totals with contributing observation counts.
+**Phase 7 Metabase analytical dashboard.** Both the full-day view for 1 November 2013 and the filtered `cell_id = 5161` view match direct read-only SQL queries, pairing proportional activity totals with contributing observation counts.
 
 ![Metabase dashboard for 1 November 2013 showing daily summary, 24-hour Milan activity, call intensity, top squares, and 10-minute spikes](docs/screenshots/metabase-dashboard.png)
 
 ![Metabase dashboard filtered to grid square 5161 on 1 November 2013 matching SQL totals and coverage](docs/screenshots/metabase-filtered-5161.png)
 
-**Phase 8 monitoring alert and recovery.** Requesting `2013-11-01..2013-11-02` raises `ALERT` (`completeness_pct=50.0`, `failed_stage=bronze` on `2013-11-02`, exit `2`) even while the latest `2013-11-01` Airflow run succeeded; scoping back to the verified day recovers to `OK` (`completeness_pct=100.0`, exit `0`).
+**Phase 8 monitoring alert and recovery.** Requesting `2013-11-01..2013-11-02` raises `ALERT` (`completeness_pct=50.0`, `failed_stage=bronze` on `2013-11-02`, exit `2`) even while the latest `2013-11-01` Airflow run succeeded; scoping back to the verified day recovers to `OK` (`completeness_pct=100.0`, exit `0`). Verified CI evidence: [TelecomPulse CI run 47088693464](https://github.com/moazzem-hossain-majumder/TelecomPulse/actions/runs/47088693464) (`lint-and-unit-tests` and `sql-and-compose` passed).
 
 ![Monitoring report showing controlled failure alert on missing 2013-11-02 followed by healthy recovery on 2013-11-01](docs/screenshots/monitoring-report.png)
 
 ## Quick start
 
-Use Python 3.12, Git and Docker Compose with Linux containers. The verified Windows 11 host used WSL2 and about 16 GiB RAM. Initial builds need internet access. Processing uses local services and requires no credit card. A fresh checkout needs a virtual environment, the packages in requirements.txt and private settings copied from .env.example. Follow the [foundation setup](docs/foundations.md) and fill the credentials described in the [Bronze](docs/batch-ingestion.md), [warehouse](docs/warehouse.md) and [Airflow](docs/orchestration.md) guides. The existing workspace already has its private configuration. Run these commands in PowerShell from the repository root.
+Use Python 3.12, Git, and Docker Compose with Linux containers (verified on Windows 11 with WSL2, `7.6 GiB` Docker VM RAM). Initial builds require internet access; once built, processing runs locally with zero cloud accounts.
 
 ```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt
+Copy-Item .env.example .env   # populate private credentials before starting services
 .\.venv\Scripts\python -m pytest -q
 .\.venv\Scripts\python -m src.inspection --help
 ```
 
-The first runs tests against invented parser fixtures and prints the number passing. The second lists the inspector options. If PowerShell cannot find Python at that path, follow the setup guide. [Detailed setup and parser walkthrough](docs/foundations.md)
-
-## Get the real sample
-
-1. Open the Telecom Italia dataset and select **sms-call-internet-mi-2013-11-01.txt** under Files. Use **Access File** and choose the original download. Harvard requests an email in its guestbook. Use your own address. An institutional affiliation is optional in the published guestbook settings. [Harvard Dataverse](https://doi.org/10.7910/DVN/EGZHFV) · [Guestbook settings](https://dataverse.harvard.edu/api/guestbooks/96)
-2. Place a copy of the original plain-text file in the project's Git-ignored `data/raw/` directory (create it if needed). If the browser delivered a ZIP, extract the named text file. Preserve the original filename and line endings. The expected size is 322,874,887 bytes.
-3. Run this command from the repository root. It was verified with the original 1 November file.
+To download the verified 1 November 2013 file (`322,874,887` bytes, MD5 `658c49f8e3c7910bd3bb2bafbf62cdce`), open [Harvard Dataverse](https://doi.org/10.7910/DVN/EGZHFV), complete [guestbook 96](https://dataverse.harvard.edu/api/guestbooks/96) for `sms-call-internet-mi-2013-11-01.txt`, save it under Git-ignored `data/raw/`, and verify it:
 
 ```powershell
 .\.venv\Scripts\python -m src.inspection
 ```
 
-The verified file contained 4,842,625 lines. All 10,000 inspected rows had eight tab-separated fields. They covered 26 grid squares and 72 distinct country codes. Internet activity was empty on 4,758 of those rows. These figures describe the prefix, except for the full-file line count. A successful run writes an INFO log with the verified filename, total source lines, inspected rows and output directory. Open `data/sample/sms-call-internet-mi-2013-11-01-first-10000/inspection.json` for provenance and missing-field counts. The adjacent `sample.tsv` preserves the selected source lines. A size or checksum error means the downloaded bytes differ from the catalog. A line-numbered parsing error means the input and the provisional schema disagree. Keep that file for investigation.
-
-## Run the complete batch day
-
-After obtaining the original file and configuring the credentials, start the orchestration profile. The first command builds and starts the local services. The second reports the scheduled stages and their states.
+Then run the orchestrated batch pipeline (`http://localhost:18080`), Kafka replay, Metabase dashboard (`http://localhost:13000`), and monitoring report:
 
 ```powershell
 docker compose --profile orchestration up -d --build airflow
 .\.venv\Scripts\python scripts/airflow_run.py status
+docker compose --profile streaming up -d --wait kafka
+.\.venv\Scripts\python -m src.streaming.producer --date 2013-11-01 --limit 5000 --rate 1000 --inject-malformed 3
+.\.venv\Scripts\python -m src.streaming.consumer --date 2013-11-01 --batch-size 1000 --idle-seconds 3
+.\.venv\Scripts\python -m src.streaming.reconcile --date 2013-11-01
+docker compose --profile dashboard up -d --wait metabase
+.\.venv\Scripts\python -m src.dashboard.metabase --date 2013-11-01 --cell-id 5161
+.\.venv\Scripts\python scripts/airflow_run.py report --date 2013-11-01 --end 2013-11-01 --fail-on-alert
 ```
 
-Open the UI, sign in as admin using TP_AIRFLOW_UI_PASSWORD from your private .env, and inspect tp_bronze. On a previously completed day the loader can reuse committed data while the final task still checks PostgreSQL. If a task fails, open its attempt log. For a lower-memory walkthrough, run the Bronze, lakehouse and warehouse guides one at a time. [Airflow UI](http://localhost:18080) · [Backfill and troubleshooting](docs/orchestration.md)
-
-Run the analytical queries as the read-only role to see the top squares, hourly activity, adjacent-interval spikes and an indexed lookup plan:
+To run the full integration test suite against running local services:
 
 ```powershell
-docker compose exec -T warehouse psql -X -U postgres -d telecompulse -v ON_ERROR_STOP=1 -c "SET ROLE tp_analytics" -f /project/sql/analytics/network_activity.sql
+$env:TELECOMPULSE_TEST_MINIO='1'; $env:TELECOMPULSE_TEST_SPARK='1'; $env:TELECOMPULSE_TEST_WAREHOUSE='1'
+$env:TELECOMPULSE_TEST_AIRFLOW='1'; $env:TELECOMPULSE_TEST_KAFKA='1'; $env:TELECOMPULSE_TEST_METABASE='1'
+.\.venv\Scripts\python -m pytest -q
 ```
 
-## Reproducibility and limits
+## Measured results & benchmarks
 
-The verified runtime uses Spark/PySpark 3.5.7, Java 17, Delta 3.3.2, PostgreSQL 16.16, Airflow 3.2.2 and a pinned MinIO Community source build. Only one complete real day has been verified. Kafka, Metabase, GitHub Actions and multi-day benchmarks remain ahead.
+| Stage / Check | Measured Result (1 November 2013) | Duration / Peak Memory |
+| --- | --- | --- |
+| Inspection prefix | `10,000` / `4,842,625` lines; `26` cells, `72` country codes, `4,758` null internet rows | MD5 verified (`322,874,887` B) |
+| Batch Bronze | `4,842,625` valid rows, `0` rejected, `0` duplicates | `24.672s` scan |
+| Lakehouse Silver (clean repro) | `4,842,625` observations, `0` quarantined, `0` conflicts | `89.58s` / `1.92 GiB` peak (`80.01s` initial) |
+| Lakehouse Gold (clean repro) | `1,439,982` square-interval facts (`2,353,999` internet coverage) | `8.69s` / `2.02 GiB` peak (`9.28s` initial) |
+| PostgreSQL Warehouse | `1,439,982` facts, `4,842,625` observations, 5 sums & coverages reconciled | Repeat skips; `--refresh` preserves row versions |
+| Kafka Replay Subset | `5,000` source + `3` malformed → `6,000` persisted (`1,000` redelivered), `0` Silver diffs | `5.0s` at `1,000` events/s |
+| Test & CI Suite | `31` offline unit tests + `6` service integrations (`37` total) + `ruff` + SQL/Compose CI | `<1s` unit / `~33s` full integration |
 
-The Phase 5 acceptance run passed all 21 tests. During the documentation follow-up Docker became unavailable after screenshot capture. The repeat run passed 17 tests and failed the four service integrations. See the handoff for the runtime recheck, remaining work and future dashboard screenshots. [Phase audit](antigravity.md)
+## Learning notes
 
-**Credit.** Telecom Italia (2015), *Telecommunications - SMS, Call, Internet - MI*, Harvard Dataverse, version 1.3. Data are licensed under ODbL 1.0. [from BigDataChallenge contest](http://theodi.fbk.eu/) · [Dataset](https://doi.org/10.7910/DVN/EGZHFV) · [License](https://opendatacommons.org/licenses/odbl/1-0/)
+- **Observation grain vs. reporting grain:** Retaining `country_code` in Silver prevents false duplicate/conflict errors when multiple country codes appear for the same Milan square and ten-minute interval. Aggregating across country codes belongs in Gold alongside `observation_count` and per-measure coverage counts.
+- **Missing vs. zero:** Preserving trailing empty TSV fields (`split("\t", -1)` / `rstrip("\r\n")`) keeps unreported measures `NULL` while keeping measured `0.0` values non-null. Treating missing internet activity as `0` would silently understate averages.
+- **At-least-once streaming & idempotent identity:** Persisting accepted/rejected JSONL to MinIO *before* synchronous `consumer.commit` guarantees zero silent data loss across crashes, at the cost of redeliveries on restart. Keying events by `(source_md5, line_number)` enables exact deduplication downstream.
+- **Timezones and DST safety:** Source intervals use Unix milliseconds; reporting dates use `Europe/Rome`, while `fact_network_activity` includes `event_time_utc` in its primary key `(cell_key, event_time_utc)` so repeated local clock hours remain distinct.
+- **Operational freshness vs. historical completeness:** A scheduler run succeeding minutes ago proves operational freshness, not completeness of a requested historical backfill range. Monitoring must evaluate both independently.
+
+## Résumé bullets
+
+- Built an end-to-end telecom data lakehouse and star-schema warehouse processing **4.84M** Milan mobile activity observations into **1.44M** reconciled PostgreSQL facts using Python, MinIO Bronze, PySpark/Delta Lake 3.3.2, and Apache Airflow 3.2.2 (`LocalExecutor` with deferrable DAG chaining).
+- Implemented rate-limited Apache Kafka 3.8.0 (KRaft) replay with manual offset commits after durable S3 writes, demonstrating zero-loss crash-before-commit recovery (`1,000` redeliveries reconciled by file MD5 + line number with `0` Silver/warehouse discrepancies).
+- Provisioned a read-only Metabase Open Source (`v0.65.8`) dashboard over PostgreSQL (`ROLE tp_analytics`) verified automatically against direct SQL, plus GitHub Actions CI (`ruff`, `pytest`, Compose, DDL, SCD Type 2) and freshness-vs-completeness monitoring.
+
+## Interview questions & concise answers
+
+- **Why write the Bronze manifest last?** Consumers discover manifests, not raw objects. Writing the receipt only after verifying the stored object's length and MD5 ETag guarantees an interrupted upload cannot be read downstream.
+- **What happens if a Kafka consumer crashes after persisting to MinIO and before committing offsets?** Kafka redelivers the uncommitted batch on consumer-group restart; downstream deduplication by `(source_md5, line_number)` absorbs the redeliveries without duplicating facts.
+- **Why include `event_time_utc` in the fact primary key alongside `dim_time`?** `dim_time` stores local ten-minute clock slots (`0..1430`), which repeat during daylight-saving fallback transitions; `event_time_utc` uniquely identifies the physical instant.
+- **Why track coverage counts on every measure in Gold and the warehouse?** When `internet_activity` is `NULL` on 47.6% of rows, `internet_activity_coverage` tells analysts how many observations contributed to each sum.
+
+## Licensing, attribution & limitations
+
+- **Software license:** The code, SQL, Docker configuration, and documentation in this repository are licensed under the [MIT License](LICENSE).
+- **Dataset license & credit:** Data are from Telecom Italia (2015), *Telecommunications - SMS, Call, Internet - MI*, Harvard Dataverse v1.3 (`10.7910/DVN/EGZHFV`), licensed under **ODbL 1.0** ([Open Data Commons](https://opendatacommons.org/licenses/odbl/1-0/)), **from BigDataChallenge contest** ([http://theodi.fbk.eu/](http://theodi.fbk.eu/)). Keep software licensing and ODbL data terms separate.
+- **Limitations:**
+  - Only one real cataloged day (`2013-11-01`) was downloaded locally via Harvard's guestbook; 2- and 7-day real benchmarks await additional guestbook-approved downloads.
+  - All services run on single-node local Docker Compose (`Kafka` replication factor `1`, `Spark` `local[2]`, `Airflow` `LocalExecutor`), suited for local reproducibility rather than multi-node production HA.
+  - Activity values are proportional intensity units and cannot establish absolute bytes, exact call counts, subscriber counts, or network congestion.
+  - MinIO Community upstream is archived (`9e49d5e7`); the project pins and builds from that source commit for local S3-compatible storage.
