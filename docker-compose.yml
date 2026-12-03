@@ -11,5 +11,21 @@ services:
       - "127.0.0.1:${TELECOMPULSE_MINIO_PORT:-19000}:9000"
     volumes:
       - bronze-store:/data
+  spark:
+    profiles: ["lakehouse"]
+    build: ./infra/spark
+    image: telecompulse/spark:3.5.7-delta3.3.2
+    depends_on: [minio]
+    environment:
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:?configure .env}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?configure .env}
+      TELECOMPULSE_BUCKET: ${TELECOMPULSE_BUCKET:-telecompulse}
+      SPARK_LOCAL_IP: 127.0.0.1
+    volumes:
+      - ./src:/project/src:ro
+      - ./config:/project/config:ro
+      - ./tests:/project/tests:ro
+      - lakehouse-locks:/project/locks
 volumes:
   bronze-store:
+  lakehouse-locks:

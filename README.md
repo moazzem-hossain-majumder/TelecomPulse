@@ -1,8 +1,10 @@
 # TelecomPulse — End-to-End Telecom Data Lakehouse
 
-TelecomPulse follows historical mobile activity in Milan from original daily files to a planned local analytical warehouse. Phase 1 provides a Python inspector. It checks a downloaded file against Harvard's published catalog and extracts a reproducible prefix for learning. The lakehouse, streaming path and dashboard are later milestones. [Architecture and roadmap](docs/phase-0.md)
+TelecomPulse follows historical mobile activity in Milan from original daily files to a planned local analytical warehouse. Phase 1 provides a Python inspector. It checks a downloaded file against Harvard's published catalog and extracts a reproducible prefix for learning. The streaming path, warehouse and dashboard are later milestones. [Architecture and roadmap](docs/phase-0.md)
 
 Phase 2 adds a Python batch loader and a local MinIO service. The loader checks each complete source file, stores its original bytes, and publishes a JSON manifest with validation and duplicate counts. A date range can resume from its completed files. [Run and inspect Bronze ingestion](docs/batch-ingestion.md)
+
+Phase 3 transforms Bronze files with PySpark and stores date-partitioned Delta tables in MinIO. On 1 November 2013, 4,842,625 Silver observations produced 1,439,982 Gold rows, each describing one Milan square in a ten-minute interval. Gold preserves the number of observations contributing to each activity measure. [Run, rebuild and verify the lakehouse](docs/lakehouse.md)
 
 ## Quick start on this Windows machine
 
